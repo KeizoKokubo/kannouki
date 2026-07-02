@@ -14,7 +14,7 @@
         ::-webkit-scrollbar-track { background: #1e293b; }
         ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
         ::-webkit-scrollbar-thumb:hover { background: #64748b; }
-        #canvas-container { background: radial-gradient(circle, #1e293b 0%, #0f172a 100%); border-radius: 0.5rem; overflow: hidden; position: relative; }
+        .canvas-container { background: radial-gradient(circle, #1e293b 0%, #0f172a 100%); border-radius: 0.5rem; overflow: hidden; position: relative; }
         .group-btn.active { background-color: #3b82f6; color: white; border-color: #60a5fa; }
         .glass-panel { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); }
         .atom-label { position: absolute; color: white; font-weight: bold; pointer-events: none; text-shadow: 0 0 3px black; font-size: 14px; }
@@ -49,7 +49,7 @@
                 </div>
             </div>
             
-            <div id="canvas-container" class="w-full h-64 md:h-80 shadow-lg shadow-black/50 border border-slate-700 ring-1 ring-white/10 shrink-0">
+            <div id="original-canvas-container" class="canvas-container w-full h-64 md:h-80 shadow-lg shadow-black/50 border border-slate-700 ring-1 ring-white/10 shrink-0">
                 <!-- Three.js Canvas がここに入ります -->
             </div>
 
@@ -92,6 +92,10 @@
                 <button id="btn-react" class="w-full md:w-auto bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-6 rounded transition-colors shadow-lg shadow-blue-500/20 whitespace-nowrap">
                     反応を見る
                 </button>
+            </div>
+
+            <div id="reaction-canvas-container" class="canvas-container w-full h-56 md:h-72 mt-4 shadow-lg shadow-black/50 border border-slate-700 ring-1 ring-white/10">
+                <!-- 反応アニメーション用の Three.js Canvas がここに入ります -->
             </div>
             
             <!-- 反応結果エリア -->
@@ -275,8 +279,14 @@
 
         // --- アプリケーションの状態 ---
         let currentGroupId = 1;
+        let originalScene, originalCamera, originalRenderer, originalControls, originalMoleculeGroup;
         let scene, camera, renderer, controls;
         let moleculeGroup;
+        let reactionGroup, effectsGroup, clock;
+        let reactionAnimation = null;
+        let effectParticles = [];
+        let shockwaves = [];
+        let screenShake = { remaining: 0, duration: 0, intensity: 0 };
 
         // --- 初期化 ---
         window.onload = () => {
@@ -377,7 +387,29 @@
 
         // --- 3Dモデリング ---
         function init3D() {
-            const container = document.getElementById('canvas-container');
+            const originalContainer = document.getElementById('original-canvas-container');
+            originalScene = new THREE.Scene();
+
+            originalCamera = new THREE.PerspectiveCamera(45, originalContainer.clientWidth / originalContainer.clientHeight, 0.1, 100);
+            originalCamera.position.set(0, 0, 7);
+
+            originalRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+            originalRenderer.setSize(originalContainer.clientWidth, originalContainer.clientHeight);
+            originalRenderer.setPixelRatio(window.devicePixelRatio);
+            originalContainer.appendChild(originalRenderer.domElement);
+
+            addViewerLights(originalScene);
+
+            originalControls = new THREE.OrbitControls(originalCamera, originalRenderer.domElement);
+            originalControls.enableDamping = true;
+            originalControls.dampingFactor = 0.05;
+            originalControls.autoRotate = true;
+            originalControls.autoRotateSpeed = 1.5;
+
+            originalMoleculeGroup = new THREE.Group();
+            originalScene.add(originalMoleculeGroup);
+
+            const container = document.getElementById('reaction-canvas-container');
             scene = new THREE.Scene();
             
             camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
@@ -388,14 +420,7 @@
             renderer.setPixelRatio(window.devicePixelRatio);
             container.appendChild(renderer.domElement);
 
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-            scene.add(ambientLight);
-            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-            directionalLight.position.set(10, 20, 10);
-            scene.add(directionalLight);
-            const backLight = new THREE.DirectionalLight(0xffffff, 0.3);
-            backLight.position.set(-10, -10, -10);
-            scene.add(backLight);
+            addViewerLights(scene);
 
             controls = new THREE.OrbitControls(camera, renderer.domElement);
             controls.enableDamping = true;
@@ -405,114 +430,478 @@
 
             moleculeGroup = new THREE.Group();
             scene.add(moleculeGroup);
+            reactionGroup = new THREE.Group();
+            scene.add(reactionGroup);
+            effectsGroup = new THREE.Group();
+            scene.add(effectsGroup);
+            clock = new THREE.Clock();
 
             window.addEventListener('resize', () => {
+                originalCamera.aspect = originalContainer.clientWidth / originalContainer.clientHeight;
+                originalCamera.updateProjectionMatrix();
+                originalRenderer.setSize(originalContainer.clientWidth, originalContainer.clientHeight);
+
                 camera.aspect = container.clientWidth / container.clientHeight;
                 camera.updateProjectionMatrix();
                 renderer.setSize(container.clientWidth, container.clientHeight);
             });
         }
 
+        function addViewerLights(targetScene) {
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            targetScene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(10, 20, 10);
+            targetScene.add(directionalLight);
+            const backLight = new THREE.DirectionalLight(0xffffff, 0.3);
+            backLight.position.set(-10, -10, -10);
+            targetScene.add(backLight);
+        }
+
         function buildMolecule3D(groupData) {
-            while(moleculeGroup.children.length > 0){ 
-                moleculeGroup.remove(moleculeGroup.children[0]); 
-            }
+            resetReactionVisuals();
+            clearObject3D(originalMoleculeGroup);
+            clearObject3D(moleculeGroup);
+            moleculeGroup.visible = true;
 
+            const originalMolecule = createMoleculeObject(groupData);
+            originalMoleculeGroup.add(originalMolecule.root);
+
+            const molecule = createMoleculeObject(groupData);
+            moleculeGroup.add(molecule.root);
+        }
+
+        function createMoleculeObject(groupData) {
+            const root = new THREE.Group();
             const atomMeshes = [];
-
-            const getMaterial = (element) => {
-                const color = colors[element] || 0xffffff;
-                let opacity = 1;
-                let transparent = false;
-                if(element === 'R') {
-                    opacity = 0.4;
-                    transparent = true;
-                }
-                return new THREE.MeshPhysicalMaterial({ 
-                    color: color, 
-                    metalness: 0.1, 
-                    roughness: 0.2,
-                    clearcoat: 0.8,
-                    clearcoatRoughness: 0.2,
-                    transparent: transparent,
-                    opacity: opacity
-                });
-            };
-
-            let centerOffset = new THREE.Vector3(0,0,0);
-            if (groupData.atoms.length > 0) {
-                let nonRAtoms = groupData.atoms.filter(a => a[0] !== 'R');
-                if(nonRAtoms.length === 0) nonRAtoms = groupData.atoms;
-                let sumX = 0, sumY = 0, sumZ = 0;
-                nonRAtoms.forEach(a => { sumX += a[1]; sumY += a[2]; sumZ += a[3]; });
-                centerOffset.set(sumX/nonRAtoms.length, sumY/nonRAtoms.length, sumZ/nonRAtoms.length);
-            }
+            const centerOffset = getMoleculeCenterOffset(groupData);
 
             groupData.atoms.forEach((atomData, i) => {
                 const elem = atomData[0];
                 const size = sizes[elem] || 0.3;
                 const geometry = new THREE.SphereGeometry(size, 32, 32);
-                const material = getMaterial(elem);
+                const material = getAtomMaterial(elem);
                 const mesh = new THREE.Mesh(geometry, material);
                 
                 mesh.position.set(atomData[1] - centerOffset.x, atomData[2] - centerOffset.y, atomData[3] - centerOffset.z);
-                moleculeGroup.add(mesh);
+                mesh.userData = { atomIndex: i, element: elem };
+                root.add(mesh);
                 atomMeshes.push(mesh);
             });
-
-            const bondMaterial = new THREE.MeshPhysicalMaterial({ color: 0xaaaaaa, metalness: 0.5, roughness: 0.2 });
-            const bondRadius = 0.08;
 
             groupData.bonds.forEach(bondData => {
                 const startIdx = bondData[0];
                 const endIdx = bondData[1];
                 const order = bondData[2]; 
-                
                 const startPos = atomMeshes[startIdx].position;
                 const endPos = atomMeshes[endIdx].position;
-                const distance = startPos.distanceTo(endPos);
-                
                 const direction = new THREE.Vector3().subVectors(endPos, startPos).normalize();
-                const up = new THREE.Vector3(0, 1, 0);
-                if (Math.abs(direction.y) > 0.9) up.set(1, 0, 0); 
+                const up = Math.abs(direction.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
                 const right = new THREE.Vector3().crossVectors(direction, up).normalize();
+                const isAttachmentBond = groupData.atoms[startIdx][0] === 'R' || groupData.atoms[endIdx][0] === 'R';
+                const bondRadius = 0.08;
 
-                const createCylinder = (offset) => {
-                    const geometry = new THREE.CylinderGeometry(bondRadius, bondRadius, distance, 16);
-                    geometry.translate(0, distance / 2, 0);
-                    geometry.rotateX(Math.PI / 2);
-                    
-                    const mesh = new THREE.Mesh(geometry, bondMaterial);
-                    mesh.position.copy(startPos);
-                    
-                    if(offset) {
-                        mesh.position.addScaledVector(right, offset);
-                    }
-
-                    mesh.lookAt(endPos);
-                    if(groupData.atoms[startIdx][0] === 'R' || groupData.atoms[endIdx][0] === 'R') {
-                        mesh.material = new THREE.MeshPhysicalMaterial({ color: 0xaaaaaa, transparent: true, opacity: 0.4 });
-                    }
-                    moleculeGroup.add(mesh);
+                const addCylinder = (offset) => {
+                    const offsetVector = right.clone().multiplyScalar(offset);
+                    const material = getBondMaterial(isAttachmentBond);
+                    const mesh = createCylinderBetween(
+                        startPos.clone().add(offsetVector),
+                        endPos.clone().add(offsetVector),
+                        bondRadius,
+                        material,
+                        16
+                    );
+                    root.add(mesh);
                 };
 
                 if (order === 1 || order === 1.5) {
-                    createCylinder(0);
+                    addCylinder(0);
                 } else if (order === 2) {
-                    createCylinder(0.12);
-                    createCylinder(-0.12);
+                    addCylinder(0.12);
+                    addCylinder(-0.12);
                 } else if (order === 3) {
-                    createCylinder(0);
-                    createCylinder(0.18);
-                    createCylinder(-0.18);
+                    addCylinder(0);
+                    addCylinder(0.18);
+                    addCylinder(-0.18);
+                }
+            });
+
+            const anchorIndex = Math.max(0, groupData.atoms.findIndex(atom => atom[0] === 'R'));
+
+            return {
+                root,
+                atomMeshes,
+                anchorLocal: atomMeshes[anchorIndex].position.clone(),
+                anchorIndex
+            };
+        }
+
+        function getMoleculeCenterOffset(groupData) {
+            const centerOffset = new THREE.Vector3(0, 0, 0);
+            if (groupData.atoms.length === 0) return centerOffset;
+
+            let nonRAtoms = groupData.atoms.filter(atom => atom[0] !== 'R');
+            if (nonRAtoms.length === 0) nonRAtoms = groupData.atoms;
+
+            nonRAtoms.forEach(atom => {
+                centerOffset.x += atom[1];
+                centerOffset.y += atom[2];
+                centerOffset.z += atom[3];
+            });
+            centerOffset.divideScalar(nonRAtoms.length);
+            return centerOffset;
+        }
+
+        function getAtomMaterial(element) {
+            const color = colors[element] || 0xffffff;
+            const isAttachment = element === 'R';
+
+            return new THREE.MeshPhysicalMaterial({ 
+                color: color, 
+                metalness: 0.1, 
+                roughness: 0.2,
+                clearcoat: 0.8,
+                clearcoatRoughness: 0.2,
+                transparent: isAttachment,
+                opacity: isAttachment ? 0.4 : 1
+            });
+        }
+
+        function getBondMaterial(isAttachmentBond) {
+            return new THREE.MeshPhysicalMaterial({
+                color: 0xaaaaaa,
+                metalness: 0.5,
+                roughness: 0.2,
+                transparent: isAttachmentBond,
+                opacity: isAttachmentBond ? 0.4 : 1
+            });
+        }
+
+        function createCylinderBetween(start, end, radius, material, segments = 24) {
+            const distance = start.distanceTo(end);
+            const geometry = new THREE.CylinderGeometry(radius, radius, distance, segments);
+            const mesh = new THREE.Mesh(geometry, material);
+            const midpoint = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+            const direction = new THREE.Vector3().subVectors(end, start).normalize();
+
+            mesh.position.copy(midpoint);
+            mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+            return mesh;
+        }
+
+        function playReactionAnimation(sourceGroupData, targetGroupData, hasReaction) {
+            resetReactionVisuals();
+            clearObject3D(moleculeGroup);
+            moleculeGroup.visible = false;
+
+            const sourceMolecule = createMoleculeObject(sourceGroupData);
+            const targetMolecule = createMoleculeObject(targetGroupData);
+            const scale = 0.72;
+            const bondLength = hasReaction ? 0.86 : 0.5;
+            const leftFinalAnchor = new THREE.Vector3(-bondLength / 2, 0, 0);
+            const rightFinalAnchor = new THREE.Vector3(bondLength / 2, 0, 0);
+            const leftStartAnchor = new THREE.Vector3(-3.2, 0, 0);
+            const rightStartAnchor = new THREE.Vector3(3.2, 0, 0);
+
+            sourceMolecule.root.scale.setScalar(scale);
+            targetMolecule.root.scale.setScalar(scale);
+            targetMolecule.root.rotation.y = Math.PI;
+
+            reactionGroup.add(sourceMolecule.root);
+            reactionGroup.add(targetMolecule.root);
+
+            const bondMaterial = new THREE.MeshBasicMaterial({
+                color: hasReaction ? 0x6ee7b7 : 0x94a3b8,
+                transparent: true,
+                opacity: 0,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+            const reactionBond = createCylinderBetween(leftFinalAnchor, rightFinalAnchor, 0.075, bondMaterial, 32);
+            reactionBond.visible = false;
+            reactionGroup.add(reactionBond);
+
+            placeMoleculeAnchor(sourceMolecule.root, sourceMolecule.anchorLocal, leftStartAnchor, scale);
+            placeMoleculeAnchor(targetMolecule.root, targetMolecule.anchorLocal, rightStartAnchor, scale);
+
+            controls.autoRotate = false;
+            controls.target.set(0, 0, 0);
+
+            reactionAnimation = {
+                source: sourceMolecule,
+                target: targetMolecule,
+                sourceData: sourceGroupData,
+                hasReaction,
+                scale,
+                startTime: performance.now(),
+                duration: hasReaction ? 2700 : 2100,
+                impactAt: 950,
+                impactDone: false,
+                finished: false,
+                leftStartAnchor,
+                rightStartAnchor,
+                leftFinalAnchor,
+                rightFinalAnchor,
+                leftRecoilAnchor: new THREE.Vector3(-2.25, 0.15, 0),
+                rightRecoilAnchor: new THREE.Vector3(2.25, -0.15, 0),
+                reactionBond
+            };
+        }
+
+        function placeMoleculeAnchor(root, anchorLocal, anchorWorld, scale) {
+            const scaledAnchor = anchorLocal.clone().multiplyScalar(scale);
+            scaledAnchor.applyQuaternion(root.quaternion);
+            root.position.copy(anchorWorld).sub(scaledAnchor);
+        }
+
+        function updateReactionAnimation() {
+            if (!reactionAnimation) return;
+
+            const elapsed = performance.now() - reactionAnimation.startTime;
+            const approachT = clamp(elapsed / reactionAnimation.impactAt, 0, 1);
+            const easedApproach = easeInOutCubic(approachT);
+            const leftAnchor = new THREE.Vector3().lerpVectors(reactionAnimation.leftStartAnchor, reactionAnimation.leftFinalAnchor, easedApproach);
+            const rightAnchor = new THREE.Vector3().lerpVectors(reactionAnimation.rightStartAnchor, reactionAnimation.rightFinalAnchor, easedApproach);
+
+            if (elapsed < reactionAnimation.impactAt || reactionAnimation.hasReaction) {
+                placeMoleculeAnchor(reactionAnimation.source.root, reactionAnimation.source.anchorLocal, leftAnchor, reactionAnimation.scale);
+                placeMoleculeAnchor(reactionAnimation.target.root, reactionAnimation.target.anchorLocal, rightAnchor, reactionAnimation.scale);
+            } else {
+                const recoilT = clamp((elapsed - reactionAnimation.impactAt) / 850, 0, 1);
+                const easedRecoil = easeOutBack(recoilT);
+                const recoilLeft = new THREE.Vector3().lerpVectors(reactionAnimation.leftFinalAnchor, reactionAnimation.leftRecoilAnchor, easedRecoil);
+                const recoilRight = new THREE.Vector3().lerpVectors(reactionAnimation.rightFinalAnchor, reactionAnimation.rightRecoilAnchor, easedRecoil);
+                placeMoleculeAnchor(reactionAnimation.source.root, reactionAnimation.source.anchorLocal, recoilLeft, reactionAnimation.scale);
+                placeMoleculeAnchor(reactionAnimation.target.root, reactionAnimation.target.anchorLocal, recoilRight, reactionAnimation.scale);
+            }
+
+            if (!reactionAnimation.impactDone && elapsed >= reactionAnimation.impactAt) {
+                triggerReactionImpact(reactionAnimation.hasReaction);
+                reactionAnimation.impactDone = true;
+                reactionAnimation.reactionBond.visible = true;
+            }
+
+            if (reactionAnimation.impactDone) {
+                const bondT = clamp((elapsed - reactionAnimation.impactAt) / 260, 0, 1);
+                reactionAnimation.reactionBond.material.opacity = reactionAnimation.hasReaction ? bondT : (1 - bondT) * 0.55;
+
+                if (reactionAnimation.hasReaction) {
+                    const pulse = Math.sin((elapsed - reactionAnimation.impactAt) * 0.018) * 0.025;
+                    reactionAnimation.source.root.rotation.z = pulse;
+                    reactionAnimation.target.root.rotation.z = -pulse;
+                    reactionGroup.rotation.y += 0.004;
+                }
+            }
+
+            if (elapsed >= reactionAnimation.duration && !reactionAnimation.finished) {
+                reactionAnimation.finished = true;
+                controls.autoRotate = true;
+
+                if (!reactionAnimation.hasReaction) {
+                    const sourceData = reactionAnimation.sourceData;
+                    buildMolecule3D(sourceData);
+                } else {
+                    reactionAnimation = null;
+                }
+            }
+        }
+
+        function triggerReactionImpact(hasReaction) {
+            const origin = new THREE.Vector3(0, 0, 0);
+            const primaryColor = hasReaction ? 0x34d399 : 0x94a3b8;
+            const secondaryColor = hasReaction ? 0x60a5fa : 0xf97316;
+
+            createParticleBurst(origin, primaryColor, hasReaction ? 80 : 36, hasReaction ? 4.8 : 2.5);
+            createParticleBurst(origin, secondaryColor, hasReaction ? 45 : 18, hasReaction ? 3.5 : 1.8);
+            createShockwave(origin, primaryColor, Math.PI / 2);
+            createShockwave(origin, secondaryColor, 0);
+            startScreenShake(hasReaction ? 0.18 : 0.08, hasReaction ? 0.55 : 0.28);
+        }
+
+        function createParticleBurst(origin, color, count, power) {
+            for (let i = 0; i < count; i++) {
+                const geometry = new THREE.SphereGeometry(THREE.MathUtils.randFloat(0.025, 0.075), 8, 8);
+                const material = new THREE.MeshBasicMaterial({
+                    color,
+                    transparent: true,
+                    opacity: 1,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+                const mesh = new THREE.Mesh(geometry, material);
+                const direction = randomDirection();
+                const speed = THREE.MathUtils.randFloat(power * 0.45, power);
+
+                mesh.position.copy(origin).add(direction.clone().multiplyScalar(THREE.MathUtils.randFloat(0, 0.18)));
+                effectsGroup.add(mesh);
+                effectParticles.push({
+                    mesh,
+                    velocity: direction.multiplyScalar(speed),
+                    life: THREE.MathUtils.randFloat(0.55, 1.05),
+                    maxLife: 1.05
+                });
+            }
+        }
+
+        function createShockwave(origin, color, rotationX) {
+            const geometry = new THREE.TorusGeometry(0.18, 0.012, 8, 72);
+            const material = new THREE.MeshBasicMaterial({
+                color,
+                transparent: true,
+                opacity: 0.85,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.copy(origin);
+            mesh.rotation.x = rotationX;
+            effectsGroup.add(mesh);
+            shockwaves.push({ mesh, life: 0.65, maxLife: 0.65 });
+        }
+
+        function updateEffects(delta) {
+            for (let i = effectParticles.length - 1; i >= 0; i--) {
+                const particle = effectParticles[i];
+                particle.life -= delta;
+
+                if (particle.life <= 0) {
+                    effectsGroup.remove(particle.mesh);
+                    disposeObject3D(particle.mesh);
+                    effectParticles.splice(i, 1);
+                    continue;
+                }
+
+                const lifeRatio = particle.life / particle.maxLife;
+                particle.velocity.multiplyScalar(0.985);
+                particle.mesh.position.addScaledVector(particle.velocity, delta);
+                particle.mesh.material.opacity = Math.max(0, lifeRatio);
+                particle.mesh.scale.setScalar(0.55 + lifeRatio * 1.6);
+            }
+
+            for (let i = shockwaves.length - 1; i >= 0; i--) {
+                const wave = shockwaves[i];
+                wave.life -= delta;
+
+                if (wave.life <= 0) {
+                    effectsGroup.remove(wave.mesh);
+                    disposeObject3D(wave.mesh);
+                    shockwaves.splice(i, 1);
+                    continue;
+                }
+
+                const progress = 1 - wave.life / wave.maxLife;
+                wave.mesh.scale.setScalar(1 + progress * 7);
+                wave.mesh.material.opacity = (1 - progress) * 0.85;
+            }
+        }
+
+        function startScreenShake(intensity, duration) {
+            screenShake.remaining = duration;
+            screenShake.duration = duration;
+            screenShake.intensity = intensity;
+        }
+
+        function applyScreenShake(delta) {
+            if (screenShake.remaining <= 0) return null;
+
+            screenShake.remaining = Math.max(0, screenShake.remaining - delta);
+            const power = screenShake.intensity * (screenShake.remaining / screenShake.duration);
+            const offset = new THREE.Vector3(
+                (Math.random() - 0.5) * power,
+                (Math.random() - 0.5) * power,
+                (Math.random() - 0.5) * power * 0.45
+            );
+            const originalPosition = camera.position.clone();
+            const originalTarget = controls.target.clone();
+
+            camera.position.add(offset);
+            controls.target.addScaledVector(offset, 0.35);
+            camera.lookAt(controls.target);
+
+            return { originalPosition, originalTarget };
+        }
+
+        function restoreScreenShake(restoreState) {
+            if (!restoreState) return;
+            camera.position.copy(restoreState.originalPosition);
+            controls.target.copy(restoreState.originalTarget);
+            camera.lookAt(controls.target);
+        }
+
+        function resetReactionVisuals() {
+            reactionAnimation = null;
+            effectParticles = [];
+            shockwaves = [];
+            screenShake.remaining = 0;
+            if (reactionGroup) {
+                clearObject3D(reactionGroup);
+                reactionGroup.rotation.set(0, 0, 0);
+            }
+            if (effectsGroup) clearObject3D(effectsGroup);
+            if (controls) controls.autoRotate = true;
+        }
+
+        function clearObject3D(group) {
+            if (!group) return;
+            while (group.children.length > 0) {
+                const child = group.children[0];
+                group.remove(child);
+                disposeObject3D(child);
+            }
+        }
+
+        function disposeObject3D(object) {
+            object.traverse(child => {
+                if (child.geometry) child.geometry.dispose();
+                if (child.material) {
+                    if (Array.isArray(child.material)) {
+                        child.material.forEach(material => material.dispose());
+                    } else {
+                        child.material.dispose();
+                    }
                 }
             });
         }
 
+        function randomDirection() {
+            const direction = new THREE.Vector3(
+                Math.random() - 0.5,
+                Math.random() - 0.5,
+                Math.random() - 0.5
+            );
+
+            if (direction.lengthSq() === 0) direction.set(1, 0, 0);
+            return direction.normalize();
+        }
+
+        function clamp(value, min, max) {
+            return Math.min(Math.max(value, min), max);
+        }
+
+        function easeInOutCubic(t) {
+            return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        }
+
+        function easeOutBack(t) {
+            const c1 = 1.70158;
+            const c3 = c1 + 1;
+            return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+        }
+
         function animate() {
             requestAnimationFrame(animate);
+            const delta = clock ? clock.getDelta() : 0.016;
+
+            originalControls.update();
+            originalRenderer.render(originalScene, originalCamera);
+
             controls.update();
+            updateReactionAnimation();
+            updateEffects(delta);
+
+            const restoreState = applyScreenShake(delta);
             renderer.render(scene, camera);
+            restoreScreenShake(restoreState);
         }
 
         // --- 反応シミュレーター ---
@@ -535,6 +924,10 @@
             }, 50);
 
             const rule = reactionRules[comboKey1] || reactionRules[comboKey2];
+            const sourceGroup = groupsData.find(g => g.id === currentGroupId);
+            const targetGroup = groupsData.find(g => g.id === targetId);
+            playReactionAnimation(sourceGroup, targetGroup, Boolean(rule));
+            document.getElementById('reaction-canvas-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
 
             if (rule) {
                 resultBox.className = "mt-4 p-4 rounded bg-emerald-900/40 border border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.3)]";
