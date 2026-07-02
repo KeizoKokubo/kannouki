@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>官能基コンポーネント図鑑</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #0f172a; color: #f8fafc; font-family: 'Helvetica Neue', Arial, sans-serif; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+        #canvas-container { background: radial-gradient(circle, #1e293b 0%, #0f172a 100%); border-radius: 0.5rem; overflow: hidden; position: relative; }
+        .group-btn.active { background-color: #3b82f6; color: white; border-color: #60a5fa; }
+        .glass-panel { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        .atom-label { position: absolute; color: white; font-weight: bold; pointer-events: none; text-shadow: 0 0 3px black; font-size: 14px; }
+    </style>
+</head>
+<body class="h-screen flex flex-col md:flex-row overflow-hidden">
+
+    <!-- サイドバー：官能基リスト -->
+    <aside class="w-full md:w-1/4 h-1/3 md:h-full flex flex-col border-r border-slate-700 glass-panel z-10">
+        <div class="p-4 border-b border-slate-700">
+            <h1 class="text-xl font-bold flex items-center gap-2 text-blue-400">
+                <i class="fa-solid fa-cubes"></i> 官能基図鑑
+            </h1>
+            <p class="text-xs text-slate-400 mt-1">分子に機能を付与する20のコンポーネント</p>
+        </div>
+        <div class="flex-1 overflow-y-auto p-2 space-y-1" id="group-list">
+            <!-- JSで動的にリストを生成 -->
+        </div>
+    </aside>
+
+    <!-- メインコンテンツ -->
+    <main class="w-full md:w-3/4 h-2/3 md:h-full flex flex-col relative overflow-y-auto">
+        <!-- 3Dビューア -->
+        <div class="flex-1 p-4 flex flex-col">
+            <div class="flex justify-between items-end mb-2">
+                <div>
+                    <h2 class="text-3xl font-bold tracking-wider" id="detail-name">水酸基</h2>
+                    <p class="text-blue-300 font-mono text-xl mt-1" id="detail-formula">-OH</p>
+                </div>
+                <div class="text-right text-slate-400 text-sm hidden md:block">
+                    <i class="fa-solid fa-arrows-rotate"></i> ドラッグで回転 / スクロールで拡大
+                </div>
+            </div>
+            
+            <div id="canvas-container" class="w-full h-64 md:h-80 shadow-lg shadow-black/50 border border-slate-700 ring-1 ring-white/10 shrink-0">
+                <!-- Three.js Canvas がここに入ります -->
+            </div>
+
+            <!-- ステータス・プロパティ -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                <div class="glass-panel p-4 rounded-lg">
+                    <h3 class="text-sm text-slate-400 mb-2 border-b border-slate-600 pb-1"><i class="fa-solid fa-bolt text-yellow-400"></i> 付与されるステータス</h3>
+                    <p id="detail-properties" class="text-sm leading-relaxed text-slate-200"></p>
+                </div>
+                <div class="glass-panel p-4 rounded-lg">
+                    <h3 class="text-sm text-slate-400 mb-2 border-b border-slate-600 pb-1"><i class="fa-solid fa-house text-emerald-400"></i> 代表的な家庭用アイテム</h3>
+                    <p id="detail-household" class="text-sm leading-relaxed text-slate-200"></p>
+                </div>
+                
+                <!-- 相性の良いコンボ情報（ヒント版） -->
+                <div class="glass-panel p-4 rounded-lg md:col-span-2">
+                    <h3 class="text-sm text-slate-400 mb-2 border-b border-slate-600 pb-1"><i class="fa-solid fa-link text-pink-400"></i> レシピのヒント（相性の良いコンポーネント）</h3>
+                    <ul id="detail-combos" class="text-sm text-slate-200 space-y-2">
+                        <!-- JSで動的に生成 -->
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <!-- ボトムパネル：反応シミュレーター -->
+        <div class="shrink-0 p-4 bg-slate-900 border-t border-slate-700 mt-auto">
+            <h3 class="text-md font-bold mb-3 flex items-center gap-2">
+                <i class="fa-solid fa-flask text-purple-400"></i> コンボ（反応）シミュレーター
+            </h3>
+            <div class="flex flex-col md:flex-row items-center gap-4">
+                <div class="flex-1 glass-panel px-4 py-2 rounded border border-blue-500/30 text-center font-bold truncate" id="reaction-current">
+                    水酸基 (-OH)
+                </div>
+                <div class="text-xl text-slate-500"><i class="fa-solid fa-plus"></i></div>
+                <div class="flex-1 w-full">
+                    <select id="reaction-target" class="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+                        <!-- JSで動的に生成 -->
+                    </select>
+                </div>
+                <button id="btn-react" class="w-full md:w-auto bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-6 rounded transition-colors shadow-lg shadow-blue-500/20 whitespace-nowrap">
+                    反応を見る
+                </button>
+            </div>
+            
+            <!-- 反応結果エリア -->
+            <div id="reaction-result" class="mt-4 p-3 rounded bg-slate-800 border border-slate-600 hidden transition-all">
+                <h4 class="text-blue-400 font-bold text-sm" id="result-name">結果</h4>
+                <p class="text-sm mt-1" id="result-desc"></p>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- 1. データ定義（20の官能基） ---
+        const colors = { R: 0x888888, H: 0xffffff, C: 0x333333, O: 0xff3333, N: 0x3333ff, S: 0xdddd33, P: 0xffaa00, Cl: 0x33ff33, F: 0x33ffff };
+        const sizes = { R: 0.6, H: 0.25, C: 0.4, O: 0.35, N: 0.35, S: 0.5, P: 0.5, Cl: 0.45, F: 0.3 };
+
+        const groupsData = [
+            {
+                id: 1, name: "水酸基", en: "Hydroxyl", formula: "-OH",
+                properties: "【親水性付与】【沸点上昇】<br>水分子と強力な「水素結合」のネットワークを構築するモジュール。油っぽい分子を水に溶けやすくし、蒸発しにくくするステータスバフをもたらします。",
+                household: "・<span class='font-bold text-white'>エタノール（お酒、消毒液）</span>: 人間の脳をバグらせる成分。<br>・<span class='font-bold text-white'>グリセリン</span>: 水酸基を3つ装備した超保湿アイテム。化粧水に必須。<br>・<span class='font-bold text-white'>グルコース（ブドウ糖）</span>: 水酸基だらけで水に溶けるエネルギー源。",
+                atoms: [ ['R',0,0,0], ['O',1.2,0,0], ['H',1.8,0.7,0] ],
+                bonds: [ [0,1,1], [1,2,1] ]
+            },
+            {
+                id: 2, name: "カルボキシ基", en: "Carboxyl", formula: "-COOH",
+                properties: "【酸性付与】【攻撃的】<br>水中で水素イオン(H+)をパージしてマイナス電荷を帯びる、攻撃的モジュール。人間が舌で触れると「すっぱい」というアラート（味覚）が発生します。",
+                household: "・<span class='font-bold text-white'>酢酸（お酢）</span>: 食卓でおなじみの酸。<br>・<span class='font-bold text-white'>クエン酸</span>: レモンや梅干しのすっぱさ。水垢を落とす魔法のアイテム。<br>・<span class='font-bold text-white'>アミノ酸</span>: この基がないと生命は成り立ちません。",
+                atoms: [ ['R',0,0,0], ['C',1.5,0,0], ['O',2.1,1.0,0], ['O',2.1,-1.0,0], ['H',3.0,-1.0,0] ],
+                bonds: [ [0,1,1], [1,2,2], [1,3,1], [3,4,1] ] 
+            },
+            {
+                id: 3, name: "アミノ基", en: "Amino", formula: "-NH2",
+                properties: "【塩基性付与】【バッファー】<br>浮遊している水素イオン(H+)をキャッチしてプラス電荷を帯びる受け身モジュール。カルボキシ基と対になる「塩基性（アルカリ性）」属性を付与します。",
+                household: "・<span class='font-bold text-white'>アンモニア水</span>: 強烈な悪臭を放つ刺激物。虫刺され薬にも。<br>・<span class='font-bold text-white'>ヘアカラー剤</span>: 髪のキューティクルをこじ開けるアルカリパワーとして利用されます。<br>・<span class='font-bold text-white'>旨味成分（グルタミン酸）</span>: アミノ酸の一種で昆布のダシ。",
+                atoms: [ ['R',0,0,0], ['N',1.3,0,0], ['H',1.8,0.8,0.5], ['H',1.8,-0.8,-0.5] ],
+                bonds: [ [0,1,1], [1,2,1], [1,3,1] ]
+            },
+            {
+                id: 4, name: "メチル基", en: "Methyl", formula: "-CH3",
+                properties: "【疎水性付与】【立体障害】<br>最もシンプルで基本となる肉付けパーツ。水を弾く「疎水性」を少しアップさせ、分子の形状をかさばらせて他の分子との接触を防ぐシールドにもなります。",
+                household: "・<span class='font-bold text-white'>メタンガス</span>: メチル基にHがついただけの都市ガスの主成分。<br>・<span class='font-bold text-white'>メントール（ハッカ）</span>: メチル基が配置されることで特有の清涼感をもたらします。",
+                atoms: [ ['R',0,0,0], ['C',1.5,0,0], ['H',1.8,1,0], ['H',1.8,-0.5,0.86], ['H',1.8,-0.5,-0.86] ],
+                bonds: [ [0,1,1], [1,2,1], [1,3,1], [1,4,1] ]
+            },
+            {
+                id: 5, name: "エチル基", en: "Ethyl", formula: "-C2H5",
+                properties: "【疎水性強化】【柔軟性付与】<br>メチル基より一つ長い肉付けパーツ。脂への溶けやすさ（脂溶性）をさらに高め、分子全体に「しなやかさ」をもたらします。",
+                household: "・<span class='font-bold text-white'>ガソリン</span>: こうした炭化水素の長い鎖の集まりです。<br>・<span class='font-bold text-white'>局所麻酔薬</span>: エチル基の脂溶性が、神経の脂質膜を通り抜けるのに役立っています。",
+                atoms: [ ['R',0,0,0], ['C',1.5,0,0], ['C',2.5,0.8,0], ['H',1.5,-0.6,0.8], ['H',1.5,-0.6,-0.8], ['H',2.5,1.5,0.8], ['H',2.5,1.5,-0.8], ['H',3.3,0.3,0] ],
+                bonds: [ [0,1,1], [1,2,1], [1,3,1], [1,4,1], [2,5,1], [2,6,1], [2,7,1] ]
+            },
+            {
+                id: 6, name: "ビニル基", en: "Vinyl", formula: "-CH=CH2",
+                properties: "【無限連結可能】【反応性高】<br>二重結合を含む特殊パーツ。「重合フラグ」を持っており、開始剤（トリガー）を与えると二重結合がパカッと開き、隣のビニル基と無限に手を繋ぎ出します。",
+                household: "・<span class='font-bold text-white'>ポリ袋（ポリエチレン）</span>: ビニル基の親戚（エチレン）が無限連結したもの。<br>・<span class='font-bold text-white'>塩化ビニル樹脂（塩ビパイプ）</span>: ビニル基に塩素がついたものの重合体。",
+                atoms: [ ['R',0,0,0], ['C',1.4,0,0], ['C',2.6,0.5,0], ['H',1.4,-1.0,0], ['H',2.6,1.5,0], ['H',3.5,-0.1,0] ],
+                bonds: [ [0,1,1], [1,2,2], [1,3,1], [2,4,1], [2,5,1] ]
+            },
+            {
+                id: 7, name: "フェニル基", en: "Phenyl", formula: "-C6H5",
+                properties: "【高耐久シールド】【紫外線吸収】<br>ベンゼン環という六角形の盾モジュール。電子がリング上をぐるぐる回る「共鳴」により高い防御力（化学的安定性）を持ち、光（紫外線）を吸収する特性もあります。",
+                household: "・<span class='font-bold text-white'>発泡スチロール（ポリスチレン）</span>: フェニル基が連なったプラスチック。<br>・<span class='font-bold text-white'>日焼け止め</span>: フェニル基の紫外線吸収バリア機能を活用しています。<br>・<span class='font-bold text-white'>多くの医薬品</span>: 薬の骨格として多用されます。",
+                atoms: [ ['R',0,0,0], ['C',1.5,0,0], ['C',2.2,1.2,0], ['C',3.6,1.2,0], ['C',4.3,0,0], ['C',3.6,-1.2,0], ['C',2.2,-1.2,0], 
+                         ['H',1.7,2.1,0], ['H',4.1,2.1,0], ['H',5.3,0,0], ['H',4.1,-2.1,0], ['H',1.7,-2.1,0] ],
+                bonds: [ [0,1,1], [1,2,1.5], [2,3,1.5], [3,4,1.5], [4,5,1.5], [5,6,1.5], [6,1,1.5], [2,7,1], [3,8,1], [4,9,1], [5,10,1], [6,11,1] ] 
+            },
+            {
+                id: 8, name: "カルボニル基", en: "Carbonyl", formula: ">C=O",
+                properties: "【反応の起点】【極性付与】<br>酸素が電子を強く引っぱるため、炭素部分が「丸腰（プラス電荷）」になる急所パーツ。他の分子からの攻撃（求核付加反応）を受けやすく、合成化学の要です。",
+                household: "・<span class='font-bold text-white'>除光液（アセトン）</span>: マニキュアを溶かす強力な溶剤。<br>・<span class='font-bold text-white'>瞬間接着剤</span>: カルボニル基の極性が接着力に貢献しています。",
+                atoms: [ ['R',-0.8,0.8,0], ['R',-0.8,-0.8,0], ['C',0,0,0], ['O',1.2,0,0] ],
+                bonds: [ [0,2,1], [1,2,1], [2,3,2] ]
+            },
+            {
+                id: 9, name: "アルデヒド基", en: "Aldehyde", formula: "-CHO",
+                properties: "【還元性（相手を酸化）】【刺激臭】<br>カルボニル基の端っこ版。自分が酸化されてカルボキシ基になりたがるため、相手の酸素を奪う（還元する）能力を持ちます。匂いが強いのが特徴。",
+                household: "・<span class='font-bold text-white'>アセトアルデヒド</span>: アルコール分解時に発生する二日酔いの元凶。頭痛デバフ。<br>・<span class='font-bold text-white'>バニラエッセンス（バニリン）</span>: 良い香りのアルデヒドもあります。",
+                atoms: [ ['R',0,0,0], ['C',1.5,0,0], ['O',2.1,1.0,0], ['H',2.1,-1.0,0] ],
+                bonds: [ [0,1,1], [1,2,2], [1,3,1] ]
+            },
+            {
+                id: 10, name: "エーテル結合", en: "Ether", formula: "-O-",
+                properties: "【揮発性付与】【不活性】<br>分子の鎖の間に挟まる酸素のクッション。水酸基と違って水素結合しないため、サラサラして蒸発しやすくなり、化学的にもかなり安定（鈍感）になります。",
+                household: "・<span class='font-bold text-white'>ジエチルエーテル（昔の麻酔薬）</span>: 揮発して吸い込むと意識を失います。引火性激高。<br>・<span class='font-bold text-white'>ポリエチレングリコール</span>: 軟膏や目薬のベース剤。",
+                atoms: [ ['R',-1.2,0,0], ['O',0,0.5,0], ['R',1.2,0,0] ],
+                bonds: [ [0,1,1], [1,2,1] ]
+            },
+            {
+                id: 11, name: "エステル結合", en: "Ester", formula: "-COO-",
+                properties: "【芳香属性】【加水分解】<br>酸とアルコールが合体してできたジョイントパーツ。果物や花のような「甘い香り」を放つことが多く、水と酸・塩基があると元の2つに分解（加水分解）されます。",
+                household: "・<span class='font-bold text-white'>香料全般</span>: バナナ、りんご、パイナップルの香りはエステルの組み合わせです。<br>・<span class='font-bold text-white'>ポリエステル（PET）</span>: ペットボトルやフリースなどの洋服の繊維。",
+                atoms: [ ['R',-1.5,0,0], ['C',0,0,0], ['O',0,1.2,0], ['O',1.2,-0.5,0], ['R',2.5,0,0] ],
+                bonds: [ [0,1,1], [1,2,2], [1,3,1], [3,4,1] ]
+            },
+            {
+                id: 12, name: "アミド結合", en: "Amide", formula: "-CONH-",
+                properties: "【超高強度】【水素結合ネットワーク】<br>酸とアミンが合体した超頑丈なジョイント。分子間で強固な水素結合の編み目を作るため、物理的に非常にタフな物質を生み出します。",
+                household: "・<span class='font-bold text-white'>タンパク質（肉、髪、皮膚）</span>: ペプチド結合とも呼ばれ、生命のハードウェアを構成します。<br>・<span class='font-bold text-white'>ナイロン、ケブラー（防弾チョッキ）</span>: 圧倒的な強度を持つ人工繊維。",
+                atoms: [ ['R',-1.5,0,0], ['C',0,0,0], ['O',0,1.2,0], ['N',1.2,-0.5,0], ['H',1.2,-1.5,0], ['R',2.5,0,0] ],
+                bonds: [ [0,1,1], [1,2,2], [1,3,1], [3,4,1], [3,5,1] ]
+            },
+            {
+                id: 13, name: "ニトロ基", en: "Nitro", formula: "-NO2",
+                properties: "【高エネルギー】【電子吸引】【発色】<br>強烈に電子を引き寄せるパーツ。内部に大量の酸素と窒素を抱え込んでいるため、衝撃を与えると一気に気体になって膨張する「爆発属性」を持ちます。また、鮮やかな黄色などに発色します。",
+                household: "・<span class='font-bold text-white'>ダイナマイト（ニトログリセリン）</span>: 爆薬の代名詞。<br>・<span class='font-bold text-white'>染料</span>: 衣類や目薬の黄色い着色剤として安全な形で使われます。",
+                atoms: [ ['R',0,0,0], ['N',1.5,0,0], ['O',2.2,0.8,0], ['O',2.2,-0.8,0] ],
+                bonds: [ [0,1,1], [1,2,1.5], [1,3,1.5] ]
+            },
+            {
+                id: 14, name: "シアノ基", en: "Cyano", formula: "-CN",
+                properties: "【猛毒属性】【直線構造】<br>炭素と窒素が三重結合でガッチリ繋がった直線パーツ。生体内に入ると呼吸の酵素をブロックして即死級のダメージ（猛毒）を与えますが、工業的には便利。",
+                household: "・<span class='font-bold text-white'>瞬間接着剤（シアノアクリレート）</span>: 空気中の水分をトリガーにして瞬時にカチカチに重合します。<br>・<span class='font-bold text-white'>アクリル繊維</span>: セーターなどの素材。",
+                atoms: [ ['R',0,0,0], ['C',1.5,0,0], ['N',2.7,0,0] ],
+                bonds: [ [0,1,1], [1,2,3] ] 
+            },
+            {
+                id: 15, name: "チオール基", en: "Thiol", formula: "-SH",
+                properties: "【強烈な悪臭】【架橋形成】<br>水酸基(-OH)の酸素を硫黄(S)にスワップしたパーツ。人間が本能的に危険を感じるレベルの「悪臭」ステータスを付与します。S同士で手を繋ぎやすい。",
+                household: "・<span class='font-bold text-white'>玉ねぎ、ニンニクの匂い</span>: 切った時に発生する匂い成分。<br>・<span class='font-bold text-white'>都市ガスの匂い付け</span>: ガス漏れにすぐ気づくよう、わざと微量のチオールを混ぜています。<br>・<span class='font-bold text-white'>パーマ液</span>: 髪のS-S結合を切断するのに使います。",
+                atoms: [ ['R',0,0,0], ['S',1.5,0,0], ['H',2.0,0.8,0] ],
+                bonds: [ [0,1,1], [1,2,1] ]
+            },
+            {
+                id: 16, name: "スルホ基", en: "Sulfo", formula: "-SO3H",
+                properties: "【超強酸性】【水溶性極大】<br>カルボキシ基を遥かに凌ぐ最強クラスの酸性モジュール。水に非常に溶けやすくなるため、油と水を強制的に混ぜるための「親水ヘッド」として大活躍します。",
+                household: "・<span class='font-bold text-white'>合成洗剤（界面活性剤）</span>: 洗剤のパッケージ裏にある「直鎖アルキルベンゼンスルホン酸ナトリウム」の正体です。<br>・<span class='font-bold text-white'>イオン交換樹脂</span>: 水の浄化フィルター。",
+                atoms: [ ['R',0,0,0], ['S',1.5,0,0], ['O',1.5,1.2,0], ['O',1.5,-0.6,1.0], ['O',2.5,-0.6,-0.5], ['H',3.2,-0.2,-0.5] ],
+                bonds: [ [0,1,1], [1,2,2], [1,3,2], [1,4,1], [4,5,1] ]
+            },
+            {
+                id: 17, name: "リン酸基", en: "Phosphate", formula: "-H2PO4",
+                properties: "【エネルギーバンク】【マイナス電荷】<br>生命のエネルギー通貨（ATP）のバッテリー部分。切り離すときに莫大なエネルギーを放出します。また、水中でマイナス電荷を持ち、水によく溶けます。",
+                household: "・<span class='font-bold text-white'>コーラ（酸味料）</span>: 独特の爽やかな酸味を出しています。<br>・<span class='font-bold text-white'>DNA/RNAの骨格</span>: 遺伝情報を繋ぎ止める背骨の役割。<br>・<span class='font-bold text-white'>肥料</span>: 植物の成長に必須のリン成分。",
+                atoms: [ ['R',0,0,0], ['O',1.2,0,0], ['P',2.4,0,0], ['O',2.4,1.2,0], ['O',2.4,-0.6,1.0], ['O',3.6,-0.3,-0.5], ['H',2.4,-1.4,1.0], ['H',4.3,0,-0.5] ],
+                bonds: [ [0,1,1], [1,2,1], [2,3,2], [2,4,1], [2,5,1], [4,6,1], [5,7,1] ]
+            },
+            {
+                id: 18, name: "クロロ基", en: "Chloro", formula: "-Cl",
+                properties: "【難燃性付与】【脂溶性上昇】<br>ハロゲン族の定番パーツ。分子に組み込むと燃えにくくなり、油に溶けやすくなります。微生物に対する攻撃力（殺菌作用）を持つことも多いです。",
+                household: "・<span class='font-bold text-white'>塩化ビニルパイプ（塩ビ）</span>: 燃えにくく丈夫なプラスチック。<br>・<span class='font-bold text-white'>農薬、殺虫剤</span>: 生物の神経系に作用する化学物質のパーツとして。<br>・<span class='font-bold text-white'>ドライクリーニング溶剤</span>: 油汚れを強力に溶かします。",
+                atoms: [ ['R',0,0,0], ['Cl',1.6,0,0] ],
+                bonds: [ [0,1,1] ]
+            },
+            {
+                id: 19, name: "フルオロ基", en: "Fluoro", formula: "-F",
+                properties: "【無敵装甲】【撥水・撥油】<br>全元素中最強の電子吸引力を持つが、炭素と結びつくと「絶対に離れない」という超硬い結合を作ります。結果、水も油も汚れも弾く無敵のテフロン装甲となります。",
+                household: "・<span class='font-bold text-white'>フライパンのテフロン加工</span>: 焦げ付かないのはフッ素のおかげ。<br>・<span class='font-bold text-white'>歯磨き粉（フッ素）</span>: 歯の表面のエナメル質を無敵化（フルオロアパタイト）します。<br>・<span class='font-bold text-white'>防水スプレー</span>: 水を球体にして弾き返します。",
+                atoms: [ ['R',0,0,0], ['F',1.4,0,0] ],
+                bonds: [ [0,1,1] ]
+            },
+            {
+                id: 20, name: "アセチル基", en: "Acetyl", formula: "-COCH3",
+                properties: "【吸収率アップ】【マスキング】<br>カルボニル基とメチル基のハイブリッドパーツ。水酸基などを「一旦隠す（カプセル化）」ために使われ、薬の胃への負担を減らしたり、脳への吸収率を上げたりするハック技術です。",
+                household: "・<span class='font-bold text-white'>アスピリン（解熱鎮痛剤）</span>: 胃を荒らすサリチル酸にアセチル基を被せて、胃に優しい薬に進化させました。<br>・<span class='font-bold text-white'>除光液（酢酸エチル）</span>: この基が含まれています。",
+                atoms: [ ['R',0,0,0], ['C',1.4,0,0], ['O',1.4,1.2,0], ['C',2.6,-0.6,0], ['H',2.6,-1.6,0], ['H',3.2,-0.2,0.8], ['H',3.2,-0.2,-0.8] ],
+                bonds: [ [0,1,1], [1,2,2], [1,3,1], [3,4,1], [3,5,1], [3,6,1] ]
+            }
+        ];
+
+        // --- 反応ルール辞書（コンボリスト） ---
+        const reactionRules = {
+            "1_2": { name: "エステル化（脱水縮合）", result: "エステル結合 (-COO-) + 水", desc: "アルコールと酸から水が抜けて合体する王道コンボ。フルーツの甘い香りの香料や、PETボトルの素材（ポリエステル）が錬成されます。" },
+            "2_1": { name: "エステル化（脱水縮合）", result: "エステル結合 (-COO-) + 水", desc: "酸とアルコールから水が抜けて合体。芳香を持つ物質が生成されやすいです。" },
+            "2_3": { name: "アミド化（ペプチド結合）", result: "アミド結合 (-CONH-) + 水", desc: "カルボン酸とアミンから水が抜けて合体。非常に頑丈な結合で、タンパク質やナイロン繊維の骨格となります。" },
+            "3_2": { name: "アミド化（ペプチド結合）", result: "アミド結合 (-CONH-) + 水", desc: "アミンとカルボン酸から水が抜けて合体。生命のハードウェア構築に必須のコンボ。" },
+            "1_1": { name: "エーテル化（脱水縮合）", result: "エーテル結合 (-O-) + 水", desc: "アルコール同士を酸触媒で加熱すると、水が抜けて酸素の橋（エーテル）が架かります。" },
+            "6_6": { name: "付加重合", result: "無限の炭素鎖（ポリエチレン等）", desc: "開始剤を入れると、二重結合がパカッと開き、隣のビニル基と無限に手を繋ぎ出します。プラスチック誕生の瞬間！" },
+            "15_15": { name: "ジスルフィド結合形成", result: "ジスルフィド結合 (-S-S-)", desc: "硫黄同士が酸化されて手をつなぐ架橋コンボ。美容室のパーマは、髪の毛のこの結合を一度切って、形を整えてから再結合させています。" },
+            "1_8": { name: "ヘミアセタール形成", result: "ヘミアセタール（環状構造など）", desc: "アルコールの酸素がカルボニル基の炭素を攻撃して合体。ブドウ糖などの糖類が水中で「リング状（環状）」に変形する時のギミックです。" },
+            "8_1": { name: "ヘミアセタール形成", result: "ヘミアセタール", desc: "カルボニル基が水酸基に攻撃されて合体。糖質化学の基本コンボ。" },
+            "8_9": { name: "アルドール反応", result: "β-ヒドロキシカルボニル化合物", desc: "カルボニル化合物同士がくっついて、炭素の鎖を延長する強力な合成魔法。複雑な薬を作る際の必須テクニック。" },
+            "9_8": { name: "アルドール反応", result: "β-ヒドロキシアルデヒド", desc: "アルデヒドとケトンが結合して炭素骨格を伸ばします。" },
+            "1_17": { name: "リン酸エステル化", result: "リン酸エステル + 水", desc: "アルコールとリン酸が合体。DNAの背骨（バックボーン）を形成したり、生体内でタンパク質のスイッチをON/OFFする超重要反応。" },
+            "17_1": { name: "リン酸エステル化", result: "リン酸エステル + 水", desc: "リン酸がアルコールの酸素と結合。生命のエネルギー通貨ATPもこの結合を持っています。" },
+            "3_1": { name: "塩の形成（中和）", result: "アンモニウム塩など", desc: "塩基性のアミンと、弱酸性のフェノール（水酸基を持つベンゼン環など）が接触すると、H+の受け渡し（中和）が起こります。" },
+            "1_20": { name: "アセチル化", result: "エステル結合 (-OCOCH3)", desc: "水酸基にアセチル基の帽子を被せる反応。サリチル酸にこれを施すと、鎮痛剤「アスピリン」が完成します。" },
+            "20_1": { name: "アセチル化", result: "エステル結合", desc: "アセチル基が水酸基を保護（修飾）します。薬効成分の胃へのダメージを軽減するのによく使われます。" },
+            "7_13": { name: "ニトロ化", result: "ニトロベンゼン誘導体", desc: "強酸条件下で、ベンゼン環（フェニル基）にニトロ基がミサイルのように突き刺さる反応。爆薬（TNT）や染料のベースが作られます。" },
+            "13_7": { name: "ニトロ化", result: "ニトロベンゼン誘導体", desc: "ベンゼン環への強力なステータス付与。黄色系の染料の原料になります。" }
+        };
+
+        // --- アプリケーションの状態 ---
+        let currentGroupId = 1;
+        let scene, camera, renderer, controls;
+        let moleculeGroup;
+
+        // --- 初期化 ---
+        window.onload = () => {
+            initUI();
+            init3D();
+            loadGroup(1);
+            animate();
+        };
+
+        function initUI() {
+            const listEl = document.getElementById('group-list');
+            const targetSelect = document.getElementById('reaction-target');
+
+            groupsData.forEach(g => {
+                // サイドバーのボタン
+                const btn = document.createElement('button');
+                btn.className = `group-btn w-full text-left px-3 py-2 rounded border border-transparent hover:bg-slate-700 transition-colors flex justify-between items-center ${g.id === 1 ? 'active' : ''}`;
+                btn.id = `btn-${g.id}`;
+                btn.onclick = () => loadGroup(g.id);
+                btn.innerHTML = `<span class="font-bold">${g.name}</span> <span class="text-xs text-slate-400 font-mono">${g.formula}</span>`;
+                listEl.appendChild(btn);
+
+                // プルダウンのオプション
+                const opt = document.createElement('option');
+                opt.value = g.id;
+                opt.textContent = `${g.name} (${g.formula})`;
+                targetSelect.appendChild(opt);
+            });
+
+            document.getElementById('btn-react').onclick = executeReaction;
+        }
+
+        function loadGroup(id) {
+            // UI更新
+            document.querySelectorAll('.group-btn').forEach(btn => btn.classList.remove('active'));
+            document.getElementById(`btn-${id}`).classList.add('active');
+            
+            const group = groupsData.find(g => g.id === id);
+            currentGroupId = id;
+
+            document.getElementById('detail-name').textContent = group.name;
+            document.getElementById('detail-formula').textContent = group.formula;
+            document.getElementById('detail-properties').innerHTML = group.properties;
+            document.getElementById('detail-household').innerHTML = group.household;
+            document.getElementById('reaction-current').textContent = `${group.name} (${group.formula})`;
+
+            // 反応結果を隠す
+            document.getElementById('reaction-result').classList.add('hidden');
+
+            // 相性の良いコンボリストの生成
+            generateComboList(id);
+
+            // 3Dモデル更新
+            buildMolecule3D(group);
+        }
+
+        // ▼【変更点】コンボリストを「ヒント」として表示し、詳細は伏せる
+        function generateComboList(groupId) {
+            const comboListEl = document.getElementById('detail-combos');
+            comboListEl.innerHTML = '';
+            
+            let hasCombos = false;
+
+            for (let i = 1; i <= groupsData.length; i++) {
+                const comboKey = `${groupId}_${i}`;
+                if (reactionRules[comboKey]) {
+                    hasCombos = true;
+                    const targetGroup = groupsData.find(g => g.id === i);
+                    
+                    const li = document.createElement('li');
+                    li.className = "bg-slate-800/50 p-2 rounded border border-slate-700 flex flex-col md:flex-row md:items-center gap-3 hover:bg-slate-700 transition-colors cursor-pointer group";
+                    li.innerHTML = `
+                        <div class="shrink-0 bg-blue-900/40 text-blue-300 text-sm font-bold px-3 py-1.5 rounded-md border border-blue-500/50 group-hover:bg-blue-800/60 transition-colors">
+                            <i class="fa-solid fa-plus text-xs opacity-70 mr-1"></i>${targetGroup.name}
+                        </div>
+                        <div class="flex-1">
+                            <span class="text-emerald-400 font-bold text-sm block">相性バツグン！未知の反応が起こる予感…</span>
+                            <span class="text-xs text-slate-400 group-hover:text-white transition-colors mt-0.5 block">
+                                <i class="fa-solid fa-hand-pointer text-pink-400 animate-pulse"></i> クリックしてシミュレーターにセット
+                            </span>
+                        </div>
+                    `;
+                    // クリックでシミュレーターのターゲットにセット
+                    li.onclick = () => {
+                        document.getElementById('reaction-target').value = targetGroup.id;
+                        document.getElementById('btn-react').click();
+                        // ターゲット要素までスクロール
+                        document.getElementById('btn-react').scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    };
+                    comboListEl.appendChild(li);
+                }
+            }
+
+            if (!hasCombos) {
+                comboListEl.innerHTML = '<li class="text-slate-500 italic text-sm p-2">この基からの特別なレシピヒントはまだ見つかっていません。</li>';
+            }
+        }
+
+        // --- 3Dモデリング ---
+        function init3D() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            
+            camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+            camera.position.set(0, 0, 7);
+
+            renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(10, 20, 10);
+            scene.add(directionalLight);
+            const backLight = new THREE.DirectionalLight(0xffffff, 0.3);
+            backLight.position.set(-10, -10, -10);
+            scene.add(backLight);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.autoRotate = true;
+            controls.autoRotateSpeed = 1.5;
+
+            moleculeGroup = new THREE.Group();
+            scene.add(moleculeGroup);
+
+            window.addEventListener('resize', () => {
+                camera.aspect = container.clientWidth / container.clientHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(container.clientWidth, container.clientHeight);
+            });
+        }
+
+        function buildMolecule3D(groupData) {
+            while(moleculeGroup.children.length > 0){ 
+                moleculeGroup.remove(moleculeGroup.children[0]); 
+            }
+
+            const atomMeshes = [];
+
+            const getMaterial = (element) => {
+                const color = colors[element] || 0xffffff;
+                let opacity = 1;
+                let transparent = false;
+                if(element === 'R') {
+                    opacity = 0.4;
+                    transparent = true;
+                }
+                return new THREE.MeshPhysicalMaterial({ 
+                    color: color, 
+                    metalness: 0.1, 
+                    roughness: 0.2,
+                    clearcoat: 0.8,
+                    clearcoatRoughness: 0.2,
+                    transparent: transparent,
+                    opacity: opacity
+                });
+            };
+
+            let centerOffset = new THREE.Vector3(0,0,0);
+            if (groupData.atoms.length > 0) {
+                let nonRAtoms = groupData.atoms.filter(a => a[0] !== 'R');
+                if(nonRAtoms.length === 0) nonRAtoms = groupData.atoms;
+                let sumX = 0, sumY = 0, sumZ = 0;
+                nonRAtoms.forEach(a => { sumX += a[1]; sumY += a[2]; sumZ += a[3]; });
+                centerOffset.set(sumX/nonRAtoms.length, sumY/nonRAtoms.length, sumZ/nonRAtoms.length);
+            }
+
+            groupData.atoms.forEach((atomData, i) => {
+                const elem = atomData[0];
+                const size = sizes[elem] || 0.3;
+                const geometry = new THREE.SphereGeometry(size, 32, 32);
+                const material = getMaterial(elem);
+                const mesh = new THREE.Mesh(geometry, material);
+                
+                mesh.position.set(atomData[1] - centerOffset.x, atomData[2] - centerOffset.y, atomData[3] - centerOffset.z);
+                moleculeGroup.add(mesh);
+                atomMeshes.push(mesh);
+            });
+
+            const bondMaterial = new THREE.MeshPhysicalMaterial({ color: 0xaaaaaa, metalness: 0.5, roughness: 0.2 });
+            const bondRadius = 0.08;
+
+            groupData.bonds.forEach(bondData => {
+                const startIdx = bondData[0];
+                const endIdx = bondData[1];
+                const order = bondData[2]; 
+                
+                const startPos = atomMeshes[startIdx].position;
+                const endPos = atomMeshes[endIdx].position;
+                const distance = startPos.distanceTo(endPos);
+                
+                const direction = new THREE.Vector3().subVectors(endPos, startPos).normalize();
+                const up = new THREE.Vector3(0, 1, 0);
+                if (Math.abs(direction.y) > 0.9) up.set(1, 0, 0); 
+                const right = new THREE.Vector3().crossVectors(direction, up).normalize();
+
+                const createCylinder = (offset) => {
+                    const geometry = new THREE.CylinderGeometry(bondRadius, bondRadius, distance, 16);
+                    geometry.translate(0, distance / 2, 0);
+                    geometry.rotateX(Math.PI / 2);
+                    
+                    const mesh = new THREE.Mesh(geometry, bondMaterial);
+                    mesh.position.copy(startPos);
+                    
+                    if(offset) {
+                        mesh.position.addScaledVector(right, offset);
+                    }
+
+                    mesh.lookAt(endPos);
+                    if(groupData.atoms[startIdx][0] === 'R' || groupData.atoms[endIdx][0] === 'R') {
+                        mesh.material = new THREE.MeshPhysicalMaterial({ color: 0xaaaaaa, transparent: true, opacity: 0.4 });
+                    }
+                    moleculeGroup.add(mesh);
+                };
+
+                if (order === 1 || order === 1.5) {
+                    createCylinder(0);
+                } else if (order === 2) {
+                    createCylinder(0.12);
+                    createCylinder(-0.12);
+                } else if (order === 3) {
+                    createCylinder(0);
+                    createCylinder(0.18);
+                    createCylinder(-0.18);
+                }
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // --- 反応シミュレーター ---
+        function executeReaction() {
+            const targetId = parseInt(document.getElementById('reaction-target').value);
+            const comboKey1 = `${currentGroupId}_${targetId}`;
+            const comboKey2 = `${targetId}_${currentGroupId}`;
+            
+            const resultBox = document.getElementById('reaction-result');
+            const resultName = document.getElementById('result-name');
+            const resultDesc = document.getElementById('result-desc');
+            
+            resultBox.classList.remove('hidden');
+            resultBox.style.transform = 'scale(0.95)';
+            resultBox.style.opacity = '0';
+            setTimeout(() => {
+                resultBox.style.transform = 'scale(1)';
+                resultBox.style.opacity = '1';
+                resultBox.style.transition = 'all 0.3s ease';
+            }, 50);
+
+            const rule = reactionRules[comboKey1] || reactionRules[comboKey2];
+
+            if (rule) {
+                resultBox.className = "mt-4 p-4 rounded bg-emerald-900/40 border border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.3)]";
+                resultName.innerHTML = `<i class="fa-solid fa-check-circle text-emerald-400"></i> コンボ発動！ ${rule.name}`;
+                resultName.className = "text-emerald-400 font-bold text-lg mb-1";
+                resultDesc.innerHTML = `<span class="text-white font-bold block mb-2">生成物: ${rule.result}</span><span class="text-slate-300 text-sm leading-relaxed">${rule.desc}</span>`;
+            } else {
+                resultBox.className = "mt-4 p-4 rounded bg-slate-800 border border-slate-600";
+                resultName.innerHTML = `<i class="fa-solid fa-xmark text-slate-400"></i> 特別なコンボは発動しません`;
+                resultName.className = "text-slate-400 font-bold text-md mb-1";
+                resultDesc.innerHTML = `<span class="text-slate-400 text-sm">この2つのモジュール同士では、目立った直接反応（メソッド）は定義されていません。（特殊な触媒や条件があれば反応するかもしれません）</span>`;
+            }
+        }
+    </script>
+</body>
+</html>
